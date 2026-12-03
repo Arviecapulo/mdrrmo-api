@@ -121,9 +121,14 @@ try {
 } catch (Throwable $e) {
     error_log('MDRRMO incident list API error: ' . $e->getMessage());
     require_once dirname(__DIR__, 3) . '/src/db_connection.php';
-    mdrrmoIncidentListResponse(500, [
+    $code = function_exists('mapDatabaseErrorCode') ? mapDatabaseErrorCode($e) : 'server_error';
+    $payload = [
         'success' => false,
-        'code' => function_exists('mapDatabaseErrorCode') ? mapDatabaseErrorCode($e) : 'server_error',
+        'code' => $code,
         'message' => 'Unable to retrieve incident reports. Check the Render server logs.',
-    ]);
+    ];
+    if ($code === 'database_url_invalid' && function_exists('resolveDatabaseUrlFromEnv') && function_exists('describeDatabaseUrlShape')) {
+        $payload['shape_hint'] = describeDatabaseUrlShape(resolveDatabaseUrlFromEnv());
+    }
+    mdrrmoIncidentListResponse(500, $payload);
 }

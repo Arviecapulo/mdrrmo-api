@@ -255,6 +255,38 @@ if (!function_exists('tableHasColumn')) {
     }
 }
 
+if (!function_exists('describeDatabaseUrlShape')) {
+    function describeDatabaseUrlShape(?string $raw): string
+    {
+        if ($raw === null || trim($raw) === '') {
+            return 'empty';
+        }
+        $clean = trim($raw, " \t\n\r\0\x0B\"'");
+        if (preg_match('/^(postgres(?:ql)?):\/\//i', $clean)) {
+            if (!str_contains($clean, '@')) {
+                return 'has_scheme_but_missing_at_user_host_separator';
+            }
+            $parsed = @parse_url($clean);
+            if ($parsed === false) {
+                return 'has_scheme_but_parse_url_failed_check_special_chars_or_newlines';
+            }
+            $missing = [];
+            if (empty($parsed['host'])) $missing[] = 'host';
+            if (empty($parsed['user'])) $missing[] = 'user';
+            if (!isset($parsed['pass'])) $missing[] = 'pass';
+            if (empty($parsed['path']) || $parsed['path'] === '/') $missing[] = 'dbname';
+            return 'parsed_missing_' . implode('_', $missing ?: ['unknown']);
+        }
+        if (preg_match('/^https?:\/\//i', $clean)) {
+            return 'wrong_scheme_http_instead_of_postgresql';
+        }
+        if (str_contains($clean, 'host=')) {
+            return 'libpq_missing_required_fields';
+        }
+        return 'missing_postgresql_scheme';
+    }
+}
+
 if (!function_exists('mapDatabaseErrorCode')) {
     function mapDatabaseErrorCode(Throwable $e): string
     {
