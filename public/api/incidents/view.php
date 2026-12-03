@@ -1,71 +1,30 @@
 <?php
+// public/api/incidents/view.php
+header("Access-Control-Allow-Origin: *");
+header("Content-Type: application/json");
 
-header('Content-Type: application/json');
+require_once __DIR__ . '/../../../src/db.php';
 
-require_once _DIR_ . '/../../../src/database.php';
+$id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+if ($id <= 0) {
+    http_response_code(400);
+    echo json_encode(['status' => 'error', 'message' => 'Valid incident ID is required.']);
+    exit;
+}
 
 try {
+    $stmt = $pdo->prepare("SELECT * FROM emergency_incidents WHERE id = :id");
+    $stmt->execute([':id' => $id]);
+    $incident = $stmt->fetch();
 
-   if (!isset($_GET['id'])) {
+    if (!$incident) {
+        http_response_code(404);
+        echo json_encode(['status' => 'error', 'message' => 'Incident not found.']);
+        exit;
+    }
 
-       http_response_code(400);
-
-       echo json_encode([
-           'success' => false,
-           'message' => 'Incident ID is required.'
-       ]);
-
-       exit;
-   }
-
-   $id = (int) $_GET['id'];
-
-   $pdo = getDatabaseConnection();
-
-   $sql = "
-       SELECT
-           id,
-           incident_type,
-           description,
-           latitude,
-           longitude,
-           status,
-           created_at
-       FROM incidents
-       WHERE id = :id
-   ";
-
-   $stmt = $pdo->prepare($sql);
-
-   $stmt->execute([
-       ':id' => $id
-   ]);
-
-   $incident = $stmt->fetch();
-
-   if (!$incident) {
-
-       http_response_code(404);
-
-       echo json_encode([
-           'success' => false,
-           'message' => 'Incident not found.'
-       ]);
-
-       exit;
-   }
-
-   echo json_encode([
-       'success' => true,
-       'data' => $incident
-   ]);
-
-} catch (Throwable $e) {
-
-   http_response_code(500);
-
-   echo json_encode([
-       'success' => false,
-       'message' => $e->getMessage()
-   ]);
+    echo json_encode(['status' => 'success', 'data' => $incident]);
+} catch (PDOException $e) {
+    http_response_code(500);
+    echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
 }
