@@ -53,52 +53,79 @@ if (!function_exists('parseDatabaseConfigString')) {
     function parseDatabaseConfigString(string $raw): ?array
     {
         $clean = trim($raw);
-        // Strip accidental psql CLI prefix e.g. psql 'postgresql://...'
-        if (preg_match('/^psql\s+(.+)$/i', $clean, $m)) {
+        // Strip accidental env key assignment e.g. DATABASE_URL=postgresql://...
+        $clean = preg_replace('/^(?:DATABASE_URL|INTERNAL_DATABASE_URL|EXTERNAL_DATABASE_URL|POSTGRES_URL|POSTGRESQL_URL|DB_URL)\s*=\s*/i', '', $clean);
+        // Strip accidental psql CLI prefix e.g. psql 'postgresql://...' or PGPASSWORD=... psql ...
+        if (preg_match('/^(?:PG[A-Z_]+=\S+\s+)*psql\s+(.+)$/is', $clean, $m)) {
             $clean = trim($m[1]);
         }
-        // Strip surrounding quotes
-        $clean = trim($clean, " \t\n\r\0\x0B\"'");
+        // Strip jdbc: prefix if copied from Java/DBeaver
+        $clean = preg_replace('/^jdbc:/i', '', $clean);
+        // Strip surrounding quotes/backticks/whitespace and collapsed linebreaks inside pasted URL
+        $clean = trim($clean, " \t\n\r\0\x0B\"'`<>");
+        $cleanNoSpaces = preg_replace('/\s+/', '', $clean);
         if ($clean === '') {
             return null;
         }
 
-        // Standard URI format (with regex fallback when password has special characters like # or ?)
-        if (preg_match('/^postgres(?:ql)?:\/\//i', $clean)) {
-            $db = @parse_url($clean);
-            if (
-                is_array($db) &&
-                !empty($db['host']) &&
-                !empty($db['user']) &&
-                isset($db['pass']) &&
-                !empty($db['path']) &&
-                $db['path'] !== '/'
-            ) {
-                $query = [];
-                parse_str($db['query'] ?? '', $query);
-                return [
-                    'host' => $db['host'],
-                    'port' => (int) ($db['port'] ?? 5432),
-                    'user' => rawurldecode($db['user']),
-                    'pass' => rawurldecode($db['pass']),
-                    'dbname' => rawurldecode(ltrim($db['path'], '/')),
-                    'sslmode' => $query['sslmode'] ?? null,
-                ];
+        // Handle psql flag syntax e.g. psql -h host -p 5432 -U user -d dbname
+        if (preg_match('/-h\s+(\S+)/i', $clean, $hm) && preg_match('/-U\s+(\S+)/i', $clean, $um) && preg_match('/-d\s+(\S+)/i', $clean, $dm)) {
+            $passMatch = '';
+            if (preg_match('/PGPASSWORD=[\"\']?([^\s\"\']+)/i', $raw, $pm)) {
+                $passMatch = $pm[1];
             }
+            $portMatch = 5432;
+            if (preg_match('/-p\s+(\d+)/i', $clean, $ptm)) {
+                $portMatch = (int) $ptm[1];
+            }
+            return [
+                'host' => trim($hm[1], "\"'"),
+                'port' => $portMatch,
+                'user' => trim($um[1], "\"'"),
+                'pass' => $passMatch,
+                'dbname' => trim($dm[1], "\"'"),
+                'sslmode' => null,
+            ];
+        }
 
-            if (preg_match('/^postgres(?:ql)?:\/\/([^:]+):(.+)@([^:@\/?#]+)(?::(\d+))?\/([^?#]+)(?:\?(.*))?$/i', $clean, $u)) {
-                $query = [];
-                if (!empty($u[6])) {
-                    parse_str($u[6], $query);
+        // Standard URI format (check both trimmed and whitespace-stripped for multiline Render pastes)
+        foreach ([$clean, $cleanNoSpaces] as $candidate) {
+            if (preg_match('/^postgres(?:ql)?:\/\//i', $candidate)) {
+                $db = @parse_url($candidate);
+                if (
+                    is_array($db) &&
+                    !empty($db['host']) &&
+                    !empty($db['user']) &&
+                    isset($db['pass']) &&
+                    !empty($db['path']) &&
+                    $db['path'] !== '/'
+                ) {
+                    $query = [];
+                    parse_str($db['query'] ?? '', $query);
+                    return [
+                        'host' => $db['host'],
+                        'port' => (int) ($db['port'] ?? 5432),
+                        'user' => rawurldecode($db['user']),
+                        'pass' => rawurldecode($db['pass']),
+                        'dbname' => rawurldecode(ltrim($db['path'], '/')),
+                        'sslmode' => $query['sslmode'] ?? null,
+                    ];
                 }
-                return [
-                    'host' => $u[3],
-                    'port' => !empty($u[4]) ? (int) $u[4] : 5432,
-                    'user' => rawurldecode($u[1]),
-                    'pass' => rawurldecode($u[2]),
-                    'dbname' => rawurldecode($u[5]),
-                    'sslmode' => $query['sslmode'] ?? null,
-                ];
+
+                if (preg_match('/^postgres(?:ql)?:\/\/([^:]+):(.+)@([^:@\/?#]+)(?::(\d+))?\/([^?#]+)(?:\?(.*))?$/i', $candidate, $u)) {
+                    $query = [];
+                    if (!empty($u[6])) {
+                        parse_str($u[6], $query);
+                    }
+                    return [
+                        'host' => $u[3],
+                        'port' => !empty($u[4]) ? (int) $u[4] : 5432,
+                        'user' => rawurldecode($u[1]),
+                        'pass' => rawurldecode($u[2]),
+                        'dbname' => rawurldecode($u[5]),
+                        'sslmode' => $query['sslmode'] ?? null,
+                    ];
+                }
             }
         }
 
